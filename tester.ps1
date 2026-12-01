@@ -67,10 +67,9 @@ foreach ($a in $appareils) {
     & $adb -s $a shell monkey -p $paquet -c android.intent.category.LAUNCHER 1 2>$null | Out-Null
 }
 
-$motDePasse = (Get-Content (Join-Path $ici '.env') | Where-Object { $_ -like 'WP_VENDOR_PASSWORD=*' }) -replace '^WP_VENDOR_PASSWORD=', ''
 Write-Host ''
 Write-Host 'Prêt.' -ForegroundColor Green
-Write-Host "Comptes de démonstration (même mot de passe pour tous : $motDePasse) :"
+Write-Host 'Comptes de démonstration (même mot de passe pour tous, valeur de WP_VENDOR_PASSWORD dans .env) :'
 Write-Host '   Acheteur : brice (Brice Essomba)'
 Write-Host '   Vendeurs : aicha (Mode Aïcha), akwa (Accessoires Akwa), bonamoussadi (Musique Bonamoussadi), mireille@bayam.local (boutique créée depuis l''application)'
 Write-Host 'Sur l''ordinateur : site http://localhost:8080/shop/   espace vendeur http://localhost:8080/store-manager/   administration http://localhost:8080/wp-admin/'
