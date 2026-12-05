@@ -29,17 +29,36 @@ refuse "suppression d'une commande : refusée" "$(statut -X DELETE "$base/wp-jso
 verifier "liste des codes promo sans code précis : refusée" "$(statut "$base/wp-json/wc/v3/coupons?$cle")" 403
 reglages=$(curl -s --max-time 40 -H 'X-Forwarded-Proto: https' "$base/wp-json/wc/v3/payment_gateways?$cle" | grep -c '"settings"' || true)
 verifier "moyens de paiement sans leurs réglages" "$reglages" 0
+# Avis : les adresses électroniques des auteurs ne sortent jamais, ni les avis d'une autre personne ou en attente.
+adresses=$(curl -s --max-time 40 -H 'X-Forwarded-Proto: https' "$base/wp-json/wc/v3/products/reviews?per_page=50&$cle" | grep -cE '"reviewer_email"|"reviewer_avatar_urls"' || true)
+verifier "avis produits : adresses des auteurs masquées" "$adresses" 0
+verifier "avis d'une autre adresse : refusés" "$(statut "$base/wp-json/wc/v3/products/reviews?reviewer_email=quelquun%40exemple.cm&$cle")" 403
+verifier "avis en attente sans sa propre adresse : refusés" "$(statut "$base/wp-json/wc/v3/products/reviews?status=hold&$cle")" 403
+adresses=$(curl -s --max-time 40 -H 'X-Forwarded-Proto: https' "$base/wp-json/api/flutter_multi_vendor/get-reviews?store_id=1&per_page=50&status_type=approved" | grep -c '"author_email"' || true)
+verifier "avis de boutique : adresses des auteurs masquées" "$adresses" 0
 
 # Sur le poste : une vraie cliente connectée lit ses commandes, pas celles des autres.
 if [ "$base" = "http://localhost:8080" ]; then
   donnees=$(docker compose run --rm -T cli wp eval '
     $u = get_users(["role" => "customer", "number" => 1])[0] ?? null;
-    if ($u) { echo $u->ID, " ", base64_encode(wp_generate_auth_cookie($u->ID, time() + 600, "logged_in")); }' 2>/dev/null | tail -1)
-  id=${donnees%% *}; cookie=${donnees#* }
-  if [ -n "$id" ] && [ "$id" != "$donnees" ]; then
+    if (!$u) { exit; }
+    $commande = 0;
+    foreach (wc_get_orders(["customer_id" => $u->ID, "limit" => -1]) as $o) {
+      if (wc_get_order_notes(["order_id" => $o->get_id(), "type" => "internal"])) { $commande = $o->get_id(); break; }
+    }
+    echo $u->ID, " ", $commande, " ", rawurlencode($u->user_email), " ", base64_encode(wp_generate_auth_cookie($u->ID, time() + 600, "logged_in"));' 2>/dev/null | tail -1)
+  read -r id commande adresse cookie <<< "$donnees"
+  if [ -n "${cookie:-}" ]; then
     verifier "cliente connectée : ses propres commandes" "$(statut -H "User-Cookie: $cookie" "$base/wp-json/wc/v3/orders?customer=$id&$cle")" 200
     verifier "cliente connectée : son propre compte" "$(statut -H "User-Cookie: $cookie" "$base/wp-json/wc/v3/customers/$id?$cle")" 200
     verifier "cliente connectée : le compte d'une autre personne reste refusé" "$(statut -H "User-Cookie: $cookie" "$base/wp-json/wc/v3/customers/1?$cle")" 403
+    verifier "cliente connectée : ses propres avis par son adresse" "$(statut -H "User-Cookie: $cookie" "$base/wp-json/wc/v3/products/reviews?reviewer_email=$adresse&status=hold&$cle")" 200
+    if [ "$commande" != 0 ]; then
+      privees=$(curl -s --max-time 40 -H 'X-Forwarded-Proto: https' -H "User-Cookie: $cookie" "$base/wp-json/wc/v3/orders/$commande/notes?type=any&$cle" | grep -c '"customer_note":false' || true)
+      verifier "cliente connectée : notes internes de sa commande masquées" "$privees" 0
+    else
+      echo "NOTE  aucune commande de cette cliente avec note interne : essai des notes non joué"
+    fi
   else
     echo "ÉCHEC aucune cliente trouvée pour l'essai positif"; echecs=$((echecs + 1))
   fi
